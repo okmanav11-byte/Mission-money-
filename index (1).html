@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Shared Fund Register</title>
+<meta name="claude:search" content="A shared fund manager for a small group. Track monthly contributions and advance payments, keep a separate benefits fund, record expenses, view monthly reports and back up data. A green ledger-style dashboard.">
+<link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f1f5f3;--card:#fff;--ink:#152821;--mut:#566b63;--line:#d3ded9;--g:#146348;--on:#fff;--r:#b3322b;--p:#6a3e9c;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1b17;--card:#172721;--ink:#e5efea;--mut:#9db3aa;--line:#2d433a;--g:#5fd0a5;--on:#08251a;--r:#ff8d83;--p:#c3a1ee;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1b17;--card:#172721;--ink:#e5efea;--mut:#9db3aa;--line:#2d433a;--g:#5fd0a5;--on:#08251a;--r:#ff8d83;--p:#c3a1ee;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Anek Latin",system-ui,sans-serif}
+header,main{max-width:1100px;margin:auto;padding:12px}h1{margin:0;color:var(--g);font-weight:800}h2{margin:18px 0 8px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 0}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:42px;max-width:100%}
+button{cursor:pointer;white-space:nowrap}.on,.main{background:var(--g);color:var(--on);border-color:var(--g)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.card{background:var(--card);border-top:3px solid var(--g);padding:10px 12px}.card b{display:block;font-size:1.6rem}.b{border-color:var(--p)}.b b{color:var(--p)}
+.scroll{overflow-x:auto;background:var(--card)}table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--card)}
+.yes,.no{font-weight:800;min-width:58px;border:2px solid;color:var(--g)}.no{color:var(--r)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}label{display:grid;gap:2px;color:var(--mut)}
+.mut{color:var(--mut)}.bad{color:var(--r)}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(420px,94vw)}dialog::backdrop{background:#0008}dialog label{margin:8px 0}
+</style></head><body>
+<header><h1>Shared Fund Register</h1><nav id="nav"></nav></header><main id="app"></main><dialog id="dlg"></dialog>
+<script id="logic">
+const r=n=>Math.round(n*100)/100, sum=a=>r(a.reduce((x,y)=>x+y,0));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const fresh=()=>({v:1,s:{fee:150,day:3,start:'2026-12',end:'2027-12'},members:['Manav','Harsh','Hetraj','Visu','Aadi'].map((name,i)=>({id:'m'+i,name,active:true})),tx:[]});
+function months(S){const o=[];let[y,m]=S.s.start.split('-').map(Number);for(;;){const k=y+'-'+String(m).padStart(2,'0');if(k>S.s.end||o.length>119)return o;o.push(k);if(++m>12){m=1;y++}}}
+const pays=(S,id)=>S.tx.filter(t=>t.type==='pay'&&t.member===id);
+const paidAmt=(S,id,m)=>sum(pays(S,id).map(t=>t.alloc[m]||0));
+const free=t=>r(t.amt-sum(Object.values(t.alloc)));
+const credit=(S,id)=>sum(pays(S,id).map(free));
+const advCount=(S,id)=>new Set(pays(S,id).flatMap(t=>(t.adv||[]).filter(m=>t.alloc[m]))).size;
+function balances(S){const f=(type,fund)=>sum(S.tx.filter(t=>t.type===type&&(!fund||t.fund===fund)).map(t=>t.amt));return{m:r(f('pay')-f('expense','m')),b:r(f('benefit')-f('expense','b')),exp:f('expense'),got:f('pay')}}
+function report(S,m){const rows=S.members.map(x=>({...x,got:paidAmt(S,x.id,m)})).filter(x=>x.active||x.got);
+const paid=rows.filter(x=>x.got),unpaid=rows.filter(x=>!x.got),received=sum(paid.map(x=>x.got)),pending=r(unpaid.length*S.s.fee),expected=r(received+pending);
+return{m,paid,unpaid,received,pending,expected,pct:expected?Math.round(received/expected*100):0}}
+/* Allocates old credit first, then new money, to unpaid months from start. */
+function advance(S,id,amount,start,keep,date){const fee=S.s.fee,list=months(S).filter(m=>m>=start),open=list.filter(m=>!paidAmt(S,id,m)),skipped=list.filter(m=>paidAmt(S,id,m));
+const done=[];for(const t of pays(S,id)){while(open.length&&free(t)>=fee){const m=open.shift();t.alloc[m]=fee;(t.adv=t.adv||[]).push(m);done.push(m)}}
+const old=credit(S,id),alloc={};let pool=r(amount+old);const take=[];while(open.length&&pool>=fee){const m=open.shift();take.push(m);pool=r(pool-fee)}
+/* Part-credits from earlier payments combine with new money. */
+for(const m of take){let need=fee;for(const t of pays(S,id)){const x=Math.min(need,free(t));if(x>0){t.alloc[m]=r((t.alloc[m]||0)+x);(t.adv=t.adv||[]).push(m);need=r(need-x)}}if(need>0)alloc[m]=need}
+const used=sum(Object.values(alloc)),amt=keep?amount:used;
+if(amt>0)S.tx.push({id:uid(),type:'pay',member:id,date,amt,alloc,adv:Object.keys(alloc),note:'Advance payment'});
+return{months:done.concat(take),skipped,recorded:amt,left:r(amount-used)}}
+function setStatus(S,id,m,yes,date){if(!yes){for(const t of pays(S,id))if(t.alloc[m]){t.amt=r(t.amt-t.alloc[m]);delete t.alloc[m]}S.tx=S.tx.filter(t=>t.type!=='pay'||t.amt>0);return}
+if(paidAmt(S,id,m))return;const fee=S.s.fee;
+if(credit(S,id)>=fee){let need=fee;for(const t of pays(S,id)){const x=Math.min(need,free(t));if(x>0){t.alloc[m]=x;need=r(need-x)}}}
+else S.tx.push({id:uid(),type:'pay',member:id,date,amt:fee,alloc:{[m]:fee},note:'Marked paid'})}
+function setPayAmount(t,amt){t.amt=amt;for(const m of Object.keys(t.alloc).sort().reverse())if(free(t)<0)delete t.alloc[m]}
+function valid(d){const ym=/^\d{4}-(0[1-9]|1[0-2])$/,num=n=>Number.isFinite(n)&&n>0;
+return!!d&&d.v===1&&!!d.s&&num(d.s.fee)&&d.s.day>=1&&d.s.day<=28&&ym.test(d.s.start)&&ym.test(d.s.end)&&d.s.start<=d.s.end&&Array.isArray(d.members)&&d.members.every(m=>typeof m.id==='string'&&typeof m.name==='string')&&Array.isArray(d.tx)&&d.tx.every(t=>typeof t.id==='string'&&['pay','benefit','expense'].includes(t.type)&&num(t.amt)&&/^\d{4}-\d\d-\d\d$/.test(t.date)&&(t.type!=='pay'||(t.alloc&&Object.values(t.alloc).every(num)&&free(t)>=0)))}
+</script>
+<script>
+const KEY='sharedFund.v1',$=q=>document.querySelector(q),esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const inr=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
+const mn=m=>new Date(m+'-15').toLocaleDateString('en-IN',{month:'short',year:'numeric'});
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const ADMIN=location.hash==='#admin',VIEW=['Dashboard','Members','Monthly Payments','Benefits / Profit Fund','Expenses','Monthly Reports','Transaction History'];
+let S=fresh(),warn='',locked=false,page='Dashboard',sel='';
+function load(){try{const x=localStorage.getItem(KEY);if(x){const d=JSON.parse(x);if(!valid(d))throw 0;S=d}}catch(e){locked=true;warn='Saved data could not be read, so automatic saving is off. Import a backup to continue.'}}
+function save(){if(locked)return;try{localStorage.setItem(KEY,JSON.stringify(S));warn=''}catch(e){warn='This browser is blocking storage. Export a backup now, or changes will be lost.'}}
+function dialog(title,body,ok='Save'){const d=$('#dlg');d.innerHTML=`<form method="dialog"><h2>${esc(title)}</h2>${body}<div class="row"><button class="main" value="ok">${ok}</button><button value="no" formnovalidate>Cancel</button></div></form>`;d.returnValue='';d.showModal();return new Promise(res=>d.onclose=()=>res(d.returnValue==='ok'?Object.fromEntries(new FormData(d.firstChild)):null))}
+const sure=(text,ok='Confirm')=>dialog('Please confirm',`<p>${esc(text)}</p>`,ok);
+const field=(label,name,type,val='',extra='required')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${type==='number'?'step="0.01" min="0.01"':''} ${extra}></label>`;
+const pick=(label,name,opts,val)=>`<label>${label}<select name="${name}">${opts.map(([v,t])=>`<option value="${esc(v)}" ${v===val?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
+async function commit(fn){const n=structuredClone(S);fn(n);const a=balances(S),b=balances(n),low=[['m','Monthly contribution'],['b','Benefits / profit']].filter(([k])=>b[k]<0&&b[k]<a[k]);
+if(low.length&&!await sure(low.map(([k,t])=>`${t} fund will be ${inr(b[k])}.`).join(' ')+' This is below zero. Continue?','Allow negative balance'))return false;S=n;save();render();push();return true}
+const table=(head,rows)=>{if(!ADMIN&&head.at(-1)==='Actions'){head=head.slice(0,-1);rows=rows.map(c=>c.slice(0,-1))}return rows.length?`<div class="scroll"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(c=>`<tr>${c.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</table></div>`:'<p class="mut">No records yet.</p>'};
+const cards=a=>`<div class="cards">${a.map(([t,v,c=''])=>`<div class="card ${c}">${t}<b>${v}</b></div>`).join('')}</div>`;
+const btn=(a,label,id='',c='')=>`<button class="${c}" data-a="${a}" data-id="${esc(id)}">${label}</button>`;
+const nameOf=id=>S.members.find(m=>m.id===id)?.name||'Removed member';
+function txTable(list){return table(['Date','Type','Details','Fund','Amount','Actions'],[...list].sort((a,b)=>b.date.localeCompare(a.date)).map(t=>[t.date,{pay:'Contribution',benefit:'Benefit',expense:'Expense'}[t.type],esc(t.type==='pay'?nameOf(t.member)+': '+(Object.keys(t.alloc).sort().map(mn).join(', ')||'credit only'):t.desc)+(t.note?`<br><small class="mut">${esc(t.note)}</small>`:''),t.type==='pay'||t.fund==='m'?'Monthly':'Benefits',(t.type==='expense'?'−':'+')+inr(t.amt),btn('edit','Edit',t.id)+' '+btn('del','Delete',t.id)]))}
+function current(){const M=months(S),c=today().slice(0,7);return M.includes(c)?c:c<M[0]?M[0]:M.at(-1)}
+const overdue=m=>today()>m+'-'+String(S.s.day).padStart(2,'0');
+function totals(id){const open=months(S).filter(m=>!paidAmt(S,id,m));return{open,paid:sum(pays(S,id).map(t=>t.amt)),pending:r(open.length*S.s.fee)}}
+const active=()=>S.members.filter(m=>m.active);
+function repHTML(x){return cards([['Expected',inr(x.expected)],['Received',inr(x.received)],['Pending',inr(x.pending)],['Completion',x.pct+'%'],['Paid members',x.paid.length],['Unpaid members',x.unpaid.length]])+`<p><b>Paid:</b> ${esc(x.paid.map(m=>m.name).join(', ')||'none')}<br><b class="bad">Unpaid:</b> ${esc(x.unpaid.map(m=>m.name).join(', ')||'none')}</p>`}
+const monthPick=()=>`<div class="row">${pick('Month','month',months(S).map(m=>[m,mn(m)]),sel)}</div>`;
+const V={
+Dashboard(){const b=balances(S),c=current(),x=report(S,c),A=active();return cards([['Total members',A.length],['Current month',mn(c)],['Expected this month',inr(x.expected)],['Contributions received',inr(b.got)],['Total pending (all months)',inr(sum(A.map(m=>totals(m.id).pending)))],['Monthly fund balance',inr(b.m)],['Benefits fund balance',inr(b.b),'b'],['Total expenses',inr(b.exp)]])+'<h2>Unpaid members</h2>'+table(['Member','Overdue months','Upcoming','Pending'],A.map(m=>[m,totals(m.id)]).filter(([,t])=>t.open.length).map(([m,t])=>[esc(m.name),`<span class="bad" style="white-space:normal">${t.open.filter(overdue).map(mn).join(', ')||'none'}</span>`,t.open.filter(k=>!overdue(k)).length+' months',inr(t.pending)]))+'<h2>Recent transactions</h2>'+txTable(S.tx.slice(-5))},
+Members(){return btn('addm','Add member','','main')+table(['Name','Paid','Pending','Credit','Advance months','Actions'],active().map(m=>{const t=totals(m.id);return[esc(m.name),inr(t.paid),inr(t.pending),inr(credit(S,m.id)),advCount(S,m.id),btn('ren','Rename',m.id)+' '+btn('remm','Remove',m.id)]}))},
+'Monthly Payments'(){const M=months(S);return`<p class="mut">${ADMIN?'Tap a status to change it. ':''}Due on day ${S.s.day} of each month.</p>`+table(['Member',...M.map(mn),'Paid','Pending'],active().map(m=>{const t=totals(m.id);return[esc(m.name),...M.map(k=>{const y=paidAmt(S,m.id,k);return`<button class="${y?'yes':'no'}" data-a="flip" data-id="${esc(m.id)}" data-m="${k}" aria-label="${esc(m.name)} ${mn(k)}">${y?'YES':'NO'}</button>`}),inr(t.paid),inr(t.pending)]}))+monthPick()+repHTML(report(S,sel))},
+'Advance Payments'(){return`<form id="adv">${'<div class="row">'+pick('Member','member',active().map(m=>[m.id,m.name]))+field('Amount received (₹)','amt','number','','')+field('or number of months','n','number','','step="1" min="1"').replace('step="0.01" min="0.01"','')+pick('Starting month','start',months(S).map(m=>[m,mn(m)]),current())+pick('Any leftover money','keep',[['1','Keep as member credit'],['0','Return it (do not record)']])+field('Payment date','date','date',today())}<button class="main">Pay in advance</button></div></form>`+table(['Member','Advance-paid months','Credit'],active().map(m=>[esc(m.name),advCount(S,m.id),inr(credit(S,m.id))]))},
+'Benefits / Profit Fund'(){return cards([['Benefits fund balance',inr(balances(S).b),'b']])+'<p>'+btn('addb','Add money','','main')+'</p>'+txTable(S.tx.filter(t=>t.type==='benefit'||(t.type==='expense'&&t.fund==='b')))},
+Expenses(){return btn('adde','Add expense','','main')+txTable(S.tx.filter(t=>t.type==='expense'))},
+'Monthly Reports'(){return btn('csvr','Export reports CSV')+monthPick()+repHTML(report(S,sel))+table(['Month','Expected','Received','Pending','Paid','Unpaid','Done'],months(S).map(m=>{const x=report(S,m);return[mn(m),inr(x.expected),inr(x.received),inr(x.pending),x.paid.length,x.unpaid.length,x.pct+'%']}))},
+'Transaction History'(){return btn('csvt','Export CSV')+txTable(S.tx)},
+Settings(){return`<form id="set"><div class="row">${field('Monthly contribution (₹)','fee','number',S.s.fee)+field('Deadline (day 1–28)','day','number',S.s.day,'required').replace('step="0.01" min="0.01"','step="1" min="1" max="28"')+field('Start month','start','month',S.s.start)+field('End month','end','month',S.s.end)}<button class="main">Save settings</button></div></form><p class="mut">Currency: INR (₹). A new amount applies to unpaid months. Paid months keep what was actually paid.</p>`},
+'Backup and Restore'(){return`<p><b>Your data is stored only in this browser on this device.</b> It does not sync to other phones or computers, and clearing browser data erases it. Anyone using this browser can edit it. Export a backup often.</p><div class="row">${btn('json','Export JSON','','main')}<label>Import JSON<input type="file" id="imp" accept=".json,application/json"></label></div>`}};
+function render(){if(!months(S).includes(sel))sel=current();$('#nav').innerHTML=(ADMIN?Object.keys(V):VIEW).map(p=>btn('go',p,p,p===page?'on':'')).join('');$('#app').innerHTML=(warn?`<p class="bad">${warn}</p>`:'')+`<h2>${page}</h2>`+V[page]();
+if(ADMIN)$('#app').insertAdjacentHTML('afterbegin',`<div class="row">${btn('publish','Download data.json for members','','main')}${btn('push','Publish now')+btn('key','Auto-publish setup')}<span class="mut" id="sync" role="status">${esc(sync)}</span></div>`);
+else{for(const b of document.querySelectorAll('#app [data-a]')){if(b.dataset.a==='flip')b.disabled=true;else if(!b.dataset.a.startsWith('csv'))b.remove()}
+$('#app').insertAdjacentHTML('afterbegin',`<p class="mut">View only. Last updated: ${esc(S.updated||'not yet')}</p>`)}}
+const API='https://api.github.com/repos/okmanav11-byte/Mission-money-Fund-manager-/contents/data.json',TK='fund.token',SHA='fund.sha',DIRTY='fund.dirty';
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let sync='',queue=Promise.resolve();
+function status(t){sync=t;const e=$('#sync');if(e)e.textContent=t}
+function push(force){if(!ADMIN||locked)return;put(DIRTY,'1');if(!get(TK))return status('Auto-publish is off. Tap “Auto-publish setup”.');
+queue=queue.then(async()=>{status('Publishing…');try{
+const headers={Authorization:'Bearer '+get(TK),Accept:'application/vnd.github+json'};
+const g=await fetch(API,{headers,cache:'no-store'});if(!g.ok&&g.status!==404)throw g.status;
+const sha=g.ok?(await g.json()).sha:undefined;
+if(!force&&sha&&sha!==get(SHA))return status('Not published: the online file differs from this phone’s last upload. If this phone has the correct records, tap “Publish now”.');
+const bytes=new TextEncoder().encode(JSON.stringify({...S,updated:new Date().toLocaleString('en-IN')}));let bin='';for(const b of bytes)bin+=String.fromCharCode(b);
+const res=await fetch(API,{method:'PUT',headers,body:JSON.stringify({message:'Update fund records',content:btoa(bin),sha})});if(!res.ok)throw res.status;
+put(SHA,(await res.json()).content.sha);put(DIRTY,'');status('Published. Members see it in a few minutes.')
+}catch(e){status('Publish failed ('+(e===401?'key is wrong or expired':e===403||e===404?'key lacks access to this repository':'check your internet')+'). Tap “Publish now” to retry.')}})}
+async function download(name,data){try{const d=window.claude?.use&&await claude.use('downloads');if(d)return await d.save({filename:name,data});const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click()}catch(e){sure('The file was not saved.','OK')}}
+const csv=rows=>'\ufeff'+rows.map(row=>row.map(v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return`"${v.replace(/"/g,'""')}"`}).join(',')).join('\r\n');
+async function entry(type,t){const v=await dialog((t?'Edit ':'Add ')+(type==='pay'?'payment':type==='benefit'?'benefit money':'expense'),field('Amount (₹)','amt','number',t?.amt)+field('Date','date','date',t?.date||today())+(type==='pay'?'':field('Description','desc','text',t?.desc))+(type==='expense'?pick('Fund source','fund',[['m','Monthly Contribution Fund'],['b','Benefits / Profit Fund']],t?.fund):'')+field('Notes (optional)','note','text',t?.note,''));
+if(!v||!(+v.amt>0))return;const{amt,...rest}=v;commit(n=>{let x=n.tx.find(y=>y.id===t?.id);if(!x)n.tx.push(x={id:uid(),type,fund:'b',alloc:{}});Object.assign(x,rest);type==='pay'?setPayAmount(x,r(+amt)):x.amt=r(+amt)})}
+const A={
+async push(){if(await sure('Replace what members see with the records on this phone?','Publish'))push(true)},
+async key(){const v=await dialog('Auto-publish setup',field('GitHub access key (leave empty to turn off)','t','password','','autocomplete="off"'));if(!v)return;put(TK,v.t.trim());if(v.t.trim())A.push();else status('Auto-publish is off.')},
+publish:()=>download('data.json',JSON.stringify({...S,updated:new Date().toLocaleString('en-IN')})),
+go:id=>{page=id;render()},
+async flip(id,el){const m=el.dataset.m,y=paidAmt(S,id,m);if(await sure(y?`Mark ${nameOf(id)}, ${mn(m)} as NO? ${inr(y)} will be removed from received money.`:`Mark ${nameOf(id)}, ${mn(m)} as YES? ${credit(S,id)>=S.s.fee?'Existing credit will be used.':inr(S.s.fee)+' will be recorded as received today.'}`))commit(n=>setStatus(n,id,m,!y,today()))},
+async addm(){const v=await dialog('Add member',field('Name','name','text','','required pattern=".*\\S.*"'));if(v)commit(n=>n.members.push({id:uid(),name:v.name.trim(),active:true}))},
+async ren(id){const v=await dialog('Rename member',field('Name','name','text',nameOf(id),'required pattern=".*\\S.*"'));if(v)commit(n=>n.members.find(m=>m.id===id).name=v.name.trim())},
+async remm(id){if(await sure(`Remove ${nameOf(id)}? Past payments and money stay in the records.`,'Remove'))commit(n=>n.members.find(m=>m.id===id).active=false)},
+addb:()=>entry('benefit'),adde:()=>entry('expense'),
+edit:id=>{const t=S.tx.find(x=>x.id===id);entry(t.type,t)},
+async del(id){if(await sure('Delete this transaction? Balances and payment statuses will be recalculated.','Delete'))commit(n=>n.tx=n.tx.filter(t=>t.id!==id))},
+json:()=>download('shared-fund-backup-'+today()+'.json',JSON.stringify(S,null,2)),
+csvr:()=>download('monthly-reports.csv',csv([['Month','Expected','Received','Pending','Completion %','Paid members','Unpaid members'],...months(S).map(m=>{const x=report(S,m);return[mn(m),x.expected,x.received,x.pending,x.pct,x.paid.map(p=>p.name).join('; '),x.unpaid.map(p=>p.name).join('; ')]})])),
+csvt:()=>download('transactions.csv',csv([['Date','Type','Member','Description','Fund','Amount','Months','Notes'],...S.tx.map(t=>[t.date,t.type,t.member?nameOf(t.member):'',t.desc||'',t.type==='pay'||t.fund==='m'?'Monthly':'Benefits',t.amt,Object.keys(t.alloc||{}).join('; '),t.note||''])]))};
+document.onclick=e=>{const b=e.target.closest('[data-a]');if(b&&(ADMIN||/^(go|csv)/.test(b.dataset.a)))A[b.dataset.a](b.dataset.id,b)};
+document.onchange=async e=>{if(e.target.name==='month'&&!e.target.form){sel=e.target.value;render()}
+if(e.target.id==='imp'&&e.target.files[0]){try{const d=JSON.parse(await e.target.files[0].text());if(!valid(d))throw 0;if(await sure('Replace all current data with this backup?','Replace')){S=d;locked=false;save();render();push()}}catch(x){sure('That file is not a valid backup. Nothing was changed.','OK')}e.target.value=''}};
+document.onsubmit=async e=>{if(e.target.method==='dialog')return;e.preventDefault();const v=Object.fromEntries(new FormData(e.target));
+if(e.target.id==='set'){const s={fee:r(+v.fee),day:+v.day,start:v.start,end:v.end};if(!valid({...S,s})||months({s}).at(-1)!==s.end)return sure('Check the values. The end month must follow the start month, within 10 years.','OK');if(await sure('Save these settings?'))commit(n=>n.s=s);return}
+let amount=r(+v.amt||0);const count=+v.n||0;if((amount>0)===(count>0)||!Number.isInteger(count))return sure('Enter either an amount or a whole number of months.','OK');
+if(count){const open=months(S).filter(m=>m>=v.start&&!paidAmt(S,v.member,m)).length;amount=Math.max(0,r(Math.min(count,open)*S.s.fee-credit(S,v.member)))}
+const p=advance(structuredClone(S),v.member,amount,v.start,v.keep==='1',v.date);
+if(!p.months.length&&!p.recorded)return sure('Nothing to record: no unpaid month can be covered.','OK');
+if(await sure(`${nameOf(v.member)}: record ${inr(p.recorded)}. Months covered (${p.months.length}): ${p.months.map(mn).join(', ')||'none'}. Already paid and skipped: ${p.skipped.map(mn).join(', ')||'none'}. Leftover ${inr(p.left)}${p.left?v.keep==='1'?' kept as credit.':' to return.':'.'}`))commit(n=>advance(n,v.member,amount,v.start,v.keep==='1',v.date))};
+window.onhashchange=()=>location.reload();
+async function published(){const d=await(await fetch('data.json',{cache:'no-store'})).json();if(!valid(d))throw 0;return d}
+(async()=>{if(ADMIN){let has=true;try{has=!!localStorage.getItem(KEY)}catch(e){}
+load();if(!has)try{S=await published()}catch(e){}
+save();window.onstorage=e=>{if(e.key===KEY){load();render()}};render();if(get(DIRTY))push()}
+else try{S=await published();render()}catch(e){$('#app').innerHTML='<p>The records could not be loaded. Check your connection and reload. If you manage the fund, upload data.json next to this page.</p>'}})();
+</script></body></html>
